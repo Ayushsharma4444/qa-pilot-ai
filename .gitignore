@@ -1,0 +1,10 @@
+.env
+.venv/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+storage/*
+!storage/.gitkeep
+.DS_Store

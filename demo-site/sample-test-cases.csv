@@ -1,0 +1,4 @@
+Test Case ID,Test Scenario,Test Steps,Expected Result,Screen,Priority
+AT-001,Home page loads,Open home page,Home page title is visible,Home,High
+AT-002,Inventory navigation,Click inventory link,Inventory page loads,Inventory,Medium
+AT-003,Contact page loads,Open contact page,Contact page title is visible,Contact,Medium

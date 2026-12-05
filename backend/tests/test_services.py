@@ -1,0 +1,38 @@
+import tempfile, csv
+from pathlib import Path
+from app.services import parse_test_cases, validate_public_url, make_report
+from types import SimpleNamespace
+from openpyxl import load_workbook
+
+def test_parse_csv():
+    with tempfile.TemporaryDirectory() as d:
+        p=Path(d)/'cases.csv'; p.write_text('Test Case ID,Test Scenario,Expected Result\nTC-1,Home loads,Home page visible\n',encoding='utf-8')
+        cases=parse_test_cases(str(p)); assert len(cases)==1 and cases[0]['case_id']=='TC-1'
+
+def test_reject_localhost():
+    try: validate_public_url('http://localhost:3000')
+    except ValueError: return
+    assert False, 'localhost should be rejected'
+
+def test_screen_test_sheet_is_parsed_independently():
+    with tempfile.TemporaryDirectory() as d:
+        login_sheet=Path(d)/'login.csv'
+        checkout_sheet=Path(d)/'checkout.csv'
+        login_sheet.write_text('Test Case ID,Screen,Test Scenario,Expected Result\nLG-1,Login,Login loads,Login visible\n',encoding='utf-8')
+        checkout_sheet.write_text('Test Case ID,Screen,Test Scenario,Expected Result\nCK-1,Checkout,Checkout loads,Checkout visible\n',encoding='utf-8')
+        login_cases=parse_test_cases(str(login_sheet))
+        checkout_cases=parse_test_cases(str(checkout_sheet))
+        assert [case['case_id'] for case in login_cases]==['LG-1']
+        assert [case['case_id'] for case in checkout_cases]==['CK-1']
+
+def test_make_report_creates_xlsx():
+    with tempfile.TemporaryDirectory() as d:
+        output=Path(d)/'reports'/'test.xlsx'
+        run=SimpleNamespace(id='run-1',status='completed',total=1,passed=1,failed=0,blocked=0)
+        execution=SimpleNamespace(case_id='TC-1',screen_id='screen-1',scenario='Login loads',expected='Login visible',actual='Page loaded',status='PASS',failure_reason='',evidence_path='/storage/evidence/run-1/shot.png')
+        make_report(run,[execution],str(output))
+        assert output.exists()
+        workbook=load_workbook(output,read_only=True)
+        assert 'Summary' in workbook.sheetnames
+        assert 'All Results' in workbook.sheetnames
+        assert workbook['All Results'].max_row==2
