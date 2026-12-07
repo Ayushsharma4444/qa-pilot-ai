@@ -76,9 +76,43 @@ Note: Because the default URL policy blocks loopback, local-only demo discovery 
 | `MAX_UPLOAD_MB` | Maximum upload size | 20 |
 | `MAX_CRAWL_PAGES` | Discovery page cap | 30 |
 | `FIGMA_ACCESS_TOKEN` | Reserved for server-side Figma integration | empty |
-| `LLM_PROVIDER` | Runtime AI provider mode | `mock` |
-| `OPENAI_API_KEY` | Reserved for configured LLM adapter | empty |
-| `MODEL_NAME` | Configured model identifier | `gpt-4o-mini` |
+| `LLM_PROVIDER` | AI provider mode | `mock` |
+| `GITHUB_TOKEN` | GitHub PAT with access to GitHub Models | empty |
+| `GITHUB_CLI_PATH` | GitHub CLI executable | `gh` |
+| `GITHUB_CLI_TIMEOUT_SECONDS` | GitHub CLI command timeout | `10` |
+| `GITHUB_MODELS_ENDPOINT` | GitHub Models chat-completions endpoint | `https://models.github.ai/inference/chat/completions` |
+| `MODEL_NAME` | GitHub Models model identifier | `openai/gpt-4o-mini` |
+
+### GitHub CLI setup
+
+Install GitHub CLI, authenticate once, and set the provider to `github_cli`:
+
+```bash
+# macOS
+brew install gh
+
+gh auth login
+gh auth status
+```
+
+```bash
+LLM_PROVIDER=github_cli
+GITHUB_CLI_PATH=gh
+GITHUB_CLI_TIMEOUT_SECONDS=10
+GITHUB_MODELS_ENDPOINT=https://models.github.ai/inference/chat/completions
+MODEL_NAME=openai/gpt-4o-mini
+```
+
+The backend obtains the short-lived token from `gh auth token` rather than storing a PAT in application code. The adapter is available at `POST /api/ai/generate`; CLI status is available at `GET /api/ai/status`.
+
+For Docker, authenticate inside the backend container and persist credentials in the `gh_config` volume:
+
+```bash
+# macOS host: Docker Compose must be running
+docker compose up -d backend
+docker compose exec backend gh auth login
+docker compose exec backend gh auth status --hostname github.com
+```
 
 ## Tests and validation
 

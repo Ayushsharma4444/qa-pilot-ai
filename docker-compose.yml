@@ -19,9 +19,15 @@ services:
       CORS_ORIGINS: http://localhost:5173,http://localhost:8080
       MAX_UPLOAD_MB: 20
       MAX_CRAWL_PAGES: 30
-      LLM_PROVIDER: mock
+      LLM_PROVIDER: ${LLM_PROVIDER:-github_cli}
+      GITHUB_CLI_PATH: ${GITHUB_CLI_PATH:-gh}
+      GITHUB_CLI_TIMEOUT_SECONDS: ${GITHUB_CLI_TIMEOUT_SECONDS:-10}
+      GITHUB_MODELS_ENDPOINT: ${GITHUB_MODELS_ENDPOINT:-https://models.github.ai/inference/chat/completions}
+      MODEL_NAME: ${MODEL_NAME:-openai/gpt-4o-mini}
     ports: ["8000:8000"]
-    volumes: ["./storage:/app/storage"]
+    volumes:
+      - ./storage:/app/storage
+      - gh_config:/root/.config/gh
     depends_on:
       db: {condition: service_healthy}
   frontend:
@@ -32,3 +38,4 @@ services:
     depends_on: [backend]
 volumes:
   postgres_data:
+  gh_config:

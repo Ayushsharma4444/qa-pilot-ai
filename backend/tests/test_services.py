@@ -1,6 +1,6 @@
 import tempfile, csv
 from pathlib import Path
-from app.services import parse_test_cases, validate_public_url, make_report, validate_confluence_url
+from app.services import parse_test_cases, validate_public_url, make_report, validate_confluence_url, generate_ai_text, github_cli_status
 from types import SimpleNamespace
 from openpyxl import load_workbook
 
@@ -47,3 +47,26 @@ def test_reject_invalid_confluence_url():
     except ValueError:
         return
     assert False, 'invalid Confluence URL should be rejected'
+
+def test_copilot_provider_mock_fallback(monkeypatch):
+    from app import config
+    monkeypatch.setattr(config.settings,'llm_provider','mock')
+    result=generate_ai_text('Draft a login test summary')
+    assert result['provider']=='mock'
+    assert result['configured'] is False
+
+
+def test_copilot_provider_requires_github_token(monkeypatch):
+    from app import config
+    monkeypatch.setattr(config.settings,'llm_provider','copilot')
+    monkeypatch.setattr(config.settings,'github_token','')
+    result=generate_ai_text('Draft a login test summary')
+    assert result['provider']=='copilot'
+    assert result['configured'] is False
+
+def test_github_cli_status_when_not_installed(monkeypatch):
+    monkeypatch.setattr('app.services.shutil.which',lambda _:'')
+    result=github_cli_status()
+    assert result['provider']=='github_cli'
+    assert result['installed'] is False
+    assert result['configured'] is False

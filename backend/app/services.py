@@ -5,6 +5,7 @@ from openpyxl import load_workbook, Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from .config import settings
+import httpx, shutil, subprocess
 
 ALLOWED_EXT={'.xlsx','.csv','.pdf','.docx'}
 def validate_public_url(value: str):
@@ -95,3 +96,85 @@ def make_report(run, executions, output):
     wb.save(output_path)
     if not output_path.exists():
         raise IOError(f'Report file was not created: {output_path}')
+
+def generate_ai_text(prompt: str, system_prompt: str = "You are a helpful QA engineering assistant.") -> dict:
+    provider=settings.llm_provider.strip().lower()
+    if provider in ('mock', ''):
+        return {'provider':'mock','model':settings.model_name,'text':'Mock AI response: no external model is configured.','configured':False}
+
+    if provider not in ('copilot','github','github_models','github_cli'):
+        raise ValueError("LLM_PROVIDER must be 'github_cli', 'copilot', 'github', 'github_models', or 'mock'")
+
+    if provider=='github_cli':
+        try:
+            token=github_cli_token()
+        except RuntimeError as ex:
+            return {'provider':'github_cli','model':settings.model_name,'text':'GitHub CLI authentication is required. Run `gh auth login` and try again.','configured':False,'detail':str(ex)}
+    else:
+        token=settings.github_token.strip()
+        if not token:
+            return {'provider':'copilot','model':settings.model_name,'text':'GitHub Copilot/GitHub Models is not configured.','configured':False}
+
+    payload={'model':settings.model_name,'messages':[{'role':'system','content':system_prompt},{'role':'user','content':prompt}],'temperature':0.2}
+    headers={'Authorization':f'Bearer {token}','Accept':'application/json','Content-Type':'application/json'}
+    try:
+        with httpx.Client(timeout=settings.request_timeout_seconds) as client:
+            response=client.post(settings.github_models_endpoint,headers=headers,json=payload)
+            response.raise_for_status()
+            data=response.json()
+        text=data['choices'][0]['message']['content']
+        return {'provider':provider,'model':settings.model_name,'text':text,'configured':True}
+    except httpx.HTTPStatusError as ex:
+        detail=ex.response.text[:500]
+        raise RuntimeError(f'GitHub Copilot/GitHub Models request failed ({ex.response.status_code}): {detail}') from ex
+    except (httpx.RequestError,KeyError,IndexError,TypeError,ValueError) as ex:
+        raise RuntimeError(f'GitHub Copilot/GitHub Models request failed: {ex}') from ex
+
+def github_cli_status() -> dict:
+    cli_path=settings.github_cli_path or 'gh'
+    executable=shutil.which(cli_path) or (cli_path if cli_path != 'gh' and Path(cli_path).is_file() else None)
+    if not executable:
+        return {'provider':'github_cli','configured':False,'installed':False,'authenticated':False,'model':settings.model_name,'detail':'GitHub CLI is not installed or not available on PATH.'}
+
+    try:
+        auth=subprocess.run(
+            [executable,'auth','status','--hostname','github.com'],
+            capture_output=True,text=True,timeout=settings.github_cli_timeout_seconds,check=False,
+        )
+        authenticated=auth.returncode==0
+        if not authenticated:
+            detail=(auth.stderr or auth.stdout or 'GitHub CLI is not authenticated.').strip()[:500]
+            return {'provider':'github_cli','configured':False,'installed':True,'authenticated':False,'model':settings.model_name,'detail':detail}
+
+        token=subprocess.run(
+            [executable,'auth','token','--hostname','github.com'],
+            capture_output=True,text=True,timeout=settings.github_cli_timeout_seconds,check=False,
+        )
+        configured=token.returncode==0 and bool(token.stdout.strip())
+        detail='GitHub CLI is authenticated.' if configured else ((token.stderr or token.stdout or 'Could not retrieve a GitHub token.').strip()[:500])
+        return {'provider':'github_cli','configured':configured,'installed':True,'authenticated':True,'model':settings.model_name,'detail':detail}
+    except subprocess.TimeoutExpired:
+        return {'provider':'github_cli','configured':False,'installed':True,'authenticated':False,'model':settings.model_name,'detail':'GitHub CLI authentication check timed out.'}
+    except OSError as ex:
+        return {'provider':'github_cli','configured':False,'installed':True,'authenticated':False,'model':settings.model_name,'detail':str(ex)}
+
+
+def github_cli_token() -> str:
+    status=github_cli_status()
+    if not status['configured']:
+        raise RuntimeError(status['detail'])
+    cli_path=status_cli_path(settings.github_cli_path)
+    result=subprocess.run(
+        [cli_path,'auth','token','--hostname','github.com'],
+        capture_output=True,text=True,timeout=settings.github_cli_timeout_seconds,check=False,
+    )
+    if result.returncode!=0:
+        raise RuntimeError((result.stderr or result.stdout or 'Could not retrieve a GitHub CLI token.').strip())
+    token=result.stdout.strip()
+    if not token:
+        raise RuntimeError('GitHub CLI returned an empty authentication token.')
+    return token
+
+
+def status_cli_path(cli_path: str) -> str:
+    return shutil.which(cli_path) or cli_path

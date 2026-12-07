@@ -11,7 +11,7 @@ import uuid, shutil, asyncio, re, os, time
 from .database import Base, engine, get_db, SessionLocal
 from .models import Project, ProjectDocument, Screen, TestRun, TestExecution
 from .config import settings
-from .services import validate_public_url, validate_confluence_url, ALLOWED_EXT, parse_test_cases, extract_document, make_report
+from .services import github_cli_status, generate_ai_text, validate_public_url, validate_confluence_url, ALLOWED_EXT, parse_test_cases, extract_document, make_report
 
 Base.metadata.create_all(bind=engine)
 # SQLite/PostgreSQL deployments may already have project_documents tables created by an older build.
@@ -48,6 +48,10 @@ class ScreenIn(BaseModel):
     name: str
     url: str
     confluence_url: str | None = None
+
+class AITextIn(BaseModel):
+    prompt: str=Field(min_length=1,max_length=20000)
+    system_prompt: str=Field(default='You are a helpful QA engineering assistant.',max_length=5000)
 
 def project_dict(p): return {'id':p.id,'name':p.name,'website_url':p.website_url,'figma_url':p.figma_url,'viewport_width':p.viewport_width,'viewport_height':p.viewport_height,'created_at':p.created_at,'screen_count':len(p.screens),'run_count':len(p.runs)}
 def run_job(run_id):
@@ -207,7 +211,32 @@ def run_job(run_id):
         db.close()
 
 @app.get('/api/health')
-def health(): return {'status':'ok','database':'connected','llm_provider':settings.llm_provider,'ai_mode':'mock' if settings.llm_provider=='mock' else 'configured','note':'Mock mode does not claim AI interpretation.'}
+def health():
+    provider=settings.llm_provider.strip().lower()
+    if provider=='github_cli':
+        cli_status=github_cli_status()
+        configured=cli_status['configured']
+        ai_mode='github_cli' if configured else 'not_configured'
+    else:
+        configured=provider in ('copilot','github','github_models') and bool(settings.github_token.strip())
+        ai_mode='copilot' if configured else ('mock' if provider=='mock' else 'not_configured')
+    return {'status':'ok','database':'connected','llm_provider':provider,'ai_mode':ai_mode,'note':'AI provider uses GitHub CLI authentication when configured.'}
+
+@app.get('/api/ai/status')
+def ai_status():
+    provider=settings.llm_provider.strip().lower()
+    if provider=='github_cli':
+        return github_cli_status()
+    configured=provider in ('copilot','github','github_models') and bool(settings.github_token.strip())
+    return {'provider':provider,'configured':configured,'model':settings.model_name,'endpoint':'GitHub Models'}
+
+@app.post('/api/ai/generate')
+def ai_generate(payload:AITextIn):
+    try:
+        return generate_ai_text(payload.prompt,payload.system_prompt)
+    except (ValueError,RuntimeError) as ex:
+        raise HTTPException(503,str(ex))
+
 @app.post('/api/projects')
 def create_project(payload:ProjectIn,db:Session=Depends(get_db)):
     try: validate_public_url(payload.website_url)

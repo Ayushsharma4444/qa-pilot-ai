@@ -13,9 +13,12 @@ class Settings(BaseSettings):
     max_crawl_pages: int = 30
     request_timeout_seconds: int = 20
     figma_access_token: str = ""
-    llm_provider: str = "mock"
-    openai_api_key: str = ""
-    model_name: str = "gpt-4o-mini"
+    llm_provider: str = "github_cli"
+    github_token: str = ""
+    github_models_endpoint: str = "https://models.github.ai/inference/chat/completions"
+    model_name: str = "openai/gpt-4o-mini"
+    github_cli_path: str = "gh"
+    github_cli_timeout_seconds: int = 10
     model_config = SettingsConfigDict(env_file=str(ROOT / ".env"), extra="ignore")
 
 
