@@ -6,7 +6,7 @@ A production-oriented starter implementation for screen discovery, test-asset in
 
 - React + TypeScript + Vite SaaS dashboard with project CRUD, project tabs, uploads, screen cards, run history, and report download.
 - FastAPI REST API, SQLAlchemy persistence, SQLite for quick local startup and PostgreSQL in Docker Compose.
-- Screen-specific XLSX/CSV test-case sheets and PDF/DOCX requirement documents, with one asset set per discovered screen.
+- Screen-specific XLSX/CSV test-case sheets plus unique Confluence page URLs or PDF/DOCX requirement documents, one asset/source set per screen.
 - Playwright website discovery (same-host links, bounded depth/page count, screenshots) and manual screen registration API.
 - Background test run for uploaded cases: safe navigation smoke checks, console page-error capture, screenshot evidence, explicit PASS/FAIL/BLOCKED states.
 - Excel execution report with summary, filters, frozen header, status fills, and evidence paths.
@@ -61,7 +61,7 @@ Open http://localhost:8080 and API docs at http://localhost:8000/docs. The Compo
 1. Serve the demo site from the repository root in another terminal: `cd demo-site && python3 -m http.server 9000`.
 2. Create a project using `http://127.0.0.1:9000` **for local demo only**. The API SSRF policy blocks loopback targets, so this sample server cannot be crawled through the normal secure endpoint. For a safe demo, deploy the demo site to an authorized public staging host or deliberately relax the URL policy only in a local isolated development environment. Never relax it in production.
 3. Discover or add the application's screens.
-4. Open each screen under the Screens or Documents tab and upload that screen's test-case sheet and optional requirement document.
+4. Open each screen under Screens or Documents and paste that screen's Confluence page URL (or upload an optional PDF/DOCX requirement document) plus its test-case sheet.
 5. Start a test run. The executor reads only the test sheets attached to each screen, then downloads the XLSX from the project's Test Runs tab.
 
 Note: Because the default URL policy blocks loopback, local-only demo discovery requires a developer-only allowlist implementation; this repository intentionally does not silently permit localhost browser access.

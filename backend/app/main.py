@@ -11,7 +11,7 @@ import uuid, shutil, asyncio, re, os, time
 from .database import Base, engine, get_db, SessionLocal
 from .models import Project, ProjectDocument, Screen, TestRun, TestExecution
 from .config import settings
-from .services import validate_public_url, ALLOWED_EXT, parse_test_cases, extract_document, make_report
+from .services import validate_public_url, validate_confluence_url, ALLOWED_EXT, parse_test_cases, extract_document, make_report
 
 Base.metadata.create_all(bind=engine)
 # SQLite/PostgreSQL deployments may already have project_documents tables created by an older build.
@@ -25,14 +25,29 @@ except Exception:
     # databases where DDL is already managed externally.
     pass
 
+# SQLite/PostgreSQL deployments may already have project_documents tables created by an older build.
+try:
+    with engine.begin() as connection:
+        screen_columns = {column['name'] for column in inspect(connection).get_columns('screens')}
+        if 'confluence_url' not in screen_columns:
+            connection.exec_driver_sql('ALTER TABLE screens ADD COLUMN confluence_url VARCHAR(2048)')
+except Exception:
+    pass
+
 app=FastAPI(title='TestPilot AI API', version='1.0.0', description='Screen-wise web QA automation and evidence reporting')
 app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.cors_origins.split(',')], allow_credentials=True, allow_methods=['*'], allow_headers=['*'])
 Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
 app.mount('/storage', StaticFiles(directory=settings.storage_dir), name='storage')
 class ProjectIn(BaseModel):
-    name:str=Field(min_length=2,max_length=180); website_url:str; figma_url:str|None=None
-    viewport_width:int=Field(default=1440,ge=320,le=3840); viewport_height:int=Field(default=900,ge=320,le=2160)
-class ScreenIn(BaseModel): name:str; url:str
+    name: str=Field(min_length=2,max_length=180)
+    website_url: str
+    figma_url: str | None=None
+    viewport_width: int=Field(default=1440,ge=320,le=3840)
+    viewport_height: int=Field(default=900,ge=320,le=2160)
+class ScreenIn(BaseModel):
+    name: str
+    url: str
+    confluence_url: str | None = None
 
 def project_dict(p): return {'id':p.id,'name':p.name,'website_url':p.website_url,'figma_url':p.figma_url,'viewport_width':p.viewport_width,'viewport_height':p.viewport_height,'created_at':p.created_at,'screen_count':len(p.screens),'run_count':len(p.runs)}
 def run_job(run_id):
@@ -295,15 +310,25 @@ def discover(project_id:str,db:Session=Depends(get_db)):
 @app.post('/api/projects/{project_id}/screens')
 def add_screen(project_id:str,payload:ScreenIn,db:Session=Depends(get_db)):
     p=db.get(Project,project_id)
-    if not p: raise HTTPException(404,'Project not found')
-    if urlparse(payload.url).netloc!=urlparse(p.website_url).netloc: raise HTTPException(422,'Screen URL must use the project website host')
-    s=Screen(project_id=project_id,name=payload.name,url=payload.url,title=payload.name); db.add(s); db.commit(); db.refresh(s); return {'id':s.id,'name':s.name,'url':s.url}
+    if not p:
+        raise HTTPException(404,'Project not found')
+    if urlparse(payload.url).netloc!=urlparse(p.website_url).netloc:
+        raise HTTPException(422,'Screen URL must use the project website host')
+    try:
+        confluence_url=validate_confluence_url(payload.confluence_url)
+    except ValueError as e:
+        raise HTTPException(422,str(e))
+    s=Screen(project_id=project_id,name=payload.name.strip(),url=payload.url.strip(),title=payload.name.strip(),confluence_url=confluence_url)
+    db.add(s)
+    db.commit()
+    db.refresh(s)
+    return {'id':s.id,'name':s.name,'url':s.url,'confluence_url':s.confluence_url}
 @app.get('/api/projects/{project_id}/screens')
 def screens(project_id:str,db:Session=Depends(get_db)):
     result=[]
     for s in db.scalars(select(Screen).where(Screen.project_id==project_id)).all():
         docs=db.scalars(select(ProjectDocument).where(ProjectDocument.project_id==project_id,ProjectDocument.screen_id==s.id).order_by(ProjectDocument.created_at.desc())).all()
-        result.append({'id':s.id,'name':s.name,'url':s.url,'title':s.title,'screenshot_url':f"/storage/{Path(s.screenshot_path).relative_to(settings.storage_dir)}" if s.screenshot_path else None,'figma_node_id':s.figma_node_id,'documents':[{'id':d.id,'filename':d.filename,'kind':d.kind,'created_at':d.created_at} for d in docs]})
+        result.append({'id':s.id,'name':s.name,'url':s.url,'title':s.title,'confluence_url':s.confluence_url,'screenshot_url':f"/storage/{Path(s.screenshot_path).relative_to(settings.storage_dir)}" if s.screenshot_path else None,'figma_node_id':s.figma_node_id,'documents':[{'id':d.id,'filename':d.filename,'kind':d.kind,'created_at':d.created_at} for d in docs]})
     return result
 
 @app.post('/api/projects/{project_id}/test-runs')
@@ -351,3 +376,23 @@ def download_report(run_id:str,db:Session=Depends(get_db)):
 def dashboard(db:Session=Depends(get_db)):
     projects=db.scalars(select(Project)).all(); runs=db.scalars(select(TestRun)).all(); screens=db.scalar(select(func.count(Screen.id))) or 0
     return {'projects':len(projects),'screens':screens,'runs':len(runs),'passed':sum(r.passed for r in runs),'failed':sum(r.failed for r in runs),'defects':sum(r.failed for r in runs),'recent_projects':[project_dict(p) for p in projects[-5:][::-1]]}
+@app.put('/api/projects/{project_id}/screens/{screen_id}')
+def update_screen(project_id:str,screen_id:str,payload:ScreenIn,db:Session=Depends(get_db)):
+    p=db.get(Project,project_id)
+    if not p:
+        raise HTTPException(404,'Project not found')
+    s=db.get(Screen,screen_id)
+    if not s or s.project_id!=project_id:
+        raise HTTPException(404,'Screen not found')
+    if urlparse(payload.url).netloc!=urlparse(p.website_url).netloc:
+        raise HTTPException(422,'Screen URL must use the project website host')
+    try:
+        confluence_url=validate_confluence_url(payload.confluence_url)
+    except ValueError as e:
+        raise HTTPException(422,str(e))
+    s.name=payload.name.strip()
+    s.url=payload.url.strip()
+    s.title=payload.name.strip()
+    s.confluence_url=confluence_url
+    db.commit(); db.refresh(s)
+    return {'id':s.id,'name':s.name,'url':s.url,'confluence_url':s.confluence_url}

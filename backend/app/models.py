@@ -39,6 +39,7 @@ class Screen(Base):
     screenshot_path: Mapped[str | None] = mapped_column(Text)
     figma_node_id: Mapped[str | None] = mapped_column(String(100))
     mapping_confidence: Mapped[float | None] = mapped_column(Float)
+    confluence_url: Mapped[str | None] = mapped_column(String(2048))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     project = relationship('Project', back_populates='screens')
     documents = relationship('ProjectDocument', back_populates='screen', cascade='all, delete-orphan')

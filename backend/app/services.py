@@ -21,6 +21,15 @@ def validate_public_url(value: str):
         pass
     return value
 
+def validate_confluence_url(value: str | None):
+    if not value:
+        return None
+    value=value.strip()
+    p=urlparse(value)
+    if p.scheme not in ('http','https') or not p.hostname:
+        raise ValueError('Confluence URL must be a valid http(s) URL.')
+    return value
+
 def parse_test_cases(path: str):
     ext=Path(path).suffix.lower(); rows=[]
     if ext=='.csv':

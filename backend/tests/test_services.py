@@ -1,6 +1,6 @@
 import tempfile, csv
 from pathlib import Path
-from app.services import parse_test_cases, validate_public_url, make_report
+from app.services import parse_test_cases, validate_public_url, make_report, validate_confluence_url
 from types import SimpleNamespace
 from openpyxl import load_workbook
 
@@ -36,3 +36,14 @@ def test_make_report_creates_xlsx():
         assert 'Summary' in workbook.sheetnames
         assert 'All Results' in workbook.sheetnames
         assert workbook['All Results'].max_row==2
+
+def test_validate_confluence_url():
+    assert validate_confluence_url('https://company.atlassian.net/wiki/spaces/QA/pages/123') == 'https://company.atlassian.net/wiki/spaces/QA/pages/123'
+    assert validate_confluence_url(None) is None
+
+def test_reject_invalid_confluence_url():
+    try:
+        validate_confluence_url('not-a-url')
+    except ValueError:
+        return
+    assert False, 'invalid Confluence URL should be rejected'
